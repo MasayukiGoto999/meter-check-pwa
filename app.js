@@ -1,8 +1,8 @@
-'use strict';
+﻿'use strict';
 /* 現場メーターチェック 試作 v0.1
  * 画像からメーターの数字を読み取り（Tesseract.js / 端末内処理）、CSVで出力する。
  */
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.1.1';
 const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 
 // ---------- メーター定義 ----------
@@ -830,7 +830,13 @@ async function renderInfo() {
       usage = `　使用容量 約${(est.usage / 1024 / 1024).toFixed(1)}MB`;
     }
   } catch (e) { /* 取れなくてもよい */ }
+  let offline = '未対応（http で開いている、またはブラウザが非対応）';
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+    offline = reg && reg.active ? '有効（電波がなくても開けます）' : '準備中（一度閉じて開き直すと有効になります）';
+  }
   $('#info').innerHTML = `バージョン ${APP_VERSION}<br>
+    オフライン：${offline}<br>
     データ保存：${idb ? 'この端末に保存（IndexedDB）' : '<b style="color:var(--danger)">一時保存のみ（アプリを閉じると消えます）</b>'}${usage}<br>
     起動方法：${standalone ? 'ホーム画面から起動' : 'ブラウザで表示中（ホーム画面に追加するとアプリのように使えます）'}`;
 }
