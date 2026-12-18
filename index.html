@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f5c8c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="メーター">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>現場メーターチェック</title>
+</head>
+<body>
+<header class="appbar">
+  <h1>現場メーターチェック</h1>
+  <span class="ver">試作 v0.1</span>
+</header>
+
+<main>
+  <!-- 点検画面 -->
+  <section id="view-home" class="view">
+    <div class="card meta">
+      <label>点検日時<input type="datetime-local" id="in-datetime"></label>
+      <label>点検者<input type="text" id="in-inspector" placeholder="名前を入力" autocomplete="name"></label>
+      <div id="save-state" class="save-state"></div>
+    </div>
+    <div id="progress-line" class="progress-line"></div>
+    <ul id="meter-list" class="meter-list"></ul>
+    <div id="home-warnings"></div>
+    <label class="card note">備考<textarea id="in-note" rows="2" placeholder="気づいたことがあれば"></textarea></label>
+    <div class="actions">
+      <button class="btn primary" id="btn-save">保存</button>
+      <button class="btn" id="btn-export-current">この点検をCSV出力</button>
+      <button class="btn ghost" id="btn-new">新しい点検を始める</button>
+    </div>
+  </section>
+
+  <!-- 読み取り画面 -->
+  <section id="view-reader" class="view" hidden>
+    <div class="reader-head">
+      <button class="btn ghost small" id="btn-reader-back">‹ 一覧へ</button>
+      <div>
+        <div id="reader-name" class="reader-name"></div>
+        <div id="reader-sub" class="reader-sub"></div>
+      </div>
+    </div>
+    <div class="pick">
+      <button class="btn primary big" id="btn-camera">📷 撮影する</button>
+      <button class="btn big" id="btn-library">🖼 写真から選ぶ</button>
+    </div>
+    <div id="crop-wrap" class="crop-wrap" hidden>
+      <p class="hint">数字の部分を指でなぞって枠で囲むと、もう一度読み取ります。</p>
+      <canvas id="crop-canvas"></canvas>
+      <div class="row">
+        <button class="btn small" id="btn-rotate">↻ 90°回転</button>
+        <button class="btn small" id="btn-ocr">もう一度読み取る</button>
+      </div>
+    </div>
+    <div class="card result">
+      <div id="ocr-status" class="ocr-status">写真を撮るか、写真を選んでください。手で入力することもできます。</div>
+      <img id="ocr-preview" class="ocr-preview" alt="読み取りに使った画像" hidden>
+      <label>読み取った値（違っていたら直してください）
+        <input id="value-input" class="value-input" inputmode="decimal" autocomplete="off" enterkeyhint="done">
+      </label>
+      <div id="prev-value" class="prev"></div>
+      <div id="reader-warnings"></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="btn-confirm-next">確定して次へ</button>
+      <button class="btn" id="btn-confirm">確定して一覧へ</button>
+    </div>
+  </section>
+
+  <!-- 履歴・出力画面 -->
+  <section id="view-history" class="view" hidden>
+    <div class="card">
+      <h2>期間を指定してCSV出力</h2>
+      <div class="row dates">
+        <input type="date" id="in-from"><span>〜</span><input type="date" id="in-to">
+      </div>
+      <button class="btn primary" id="btn-export-period">期間のCSVを出力</button>
+    </div>
+    <h2 class="list-title">保存した点検</h2>
+    <ul id="history-list" class="history-list"></ul>
+    <div class="card info">
+      <h2>この端末について</h2>
+      <div id="info"></div>
+      <button class="btn" id="btn-warmup">文字認識を準備する（オフライン用）</button>
+      <div id="warmup-status" class="small-text"></div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar">
+  <button class="tab active" data-tab="home">点検</button>
+  <button class="tab" data-tab="history">履歴・出力</button>
+</nav>
+
+<div id="toast" class="toast" hidden></div>
+<input type="file" accept="image/*" capture="environment" id="file-camera" class="file-hidden">
+<input type="file" accept="image/*" id="file-library" class="file-hidden">
+<script src="app.js"></script>
+</body>
+</html>
