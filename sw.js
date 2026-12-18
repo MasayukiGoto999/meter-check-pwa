@@ -1,10 +1,11 @@
 // オフラインでも開けるように、アプリ本体と文字認識の部品をキャッシュする
-const CACHE = 'meter-check-v0.3.0';
+const CACHE = 'meter-check-v0.4.0';
 const APP_SHELL = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './meterocr.js',
   './manifest.webmanifest',
   './icons/icon-180.png',
   './icons/icon-192.png',

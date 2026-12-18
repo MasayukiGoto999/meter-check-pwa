@@ -1,23 +1,45 @@
 ﻿'use strict';
-/* 現場メーターチェック 試作 v0.3
- * 画像からメーターの数字を読み取り（Tesseract.js / 端末内処理）、CSVで出力する。
+/* 現場メーターチェック 試作 v0.4
+ * 画像からメーターの数字を読み取り（端末内処理）、CSVで出力する。
  * v0.3: メーター名を現場写真の名前に合わせた（8メーター・10ボタン）。点検は日付単位。複数の点検者に対応。
+ * v0.4: メーターごとの表示形式（表示の種類・桁数・小数の位置）を使う専用の読み取り（meterocr.js）に変更。
+ *       小数1位のメーター／整数のメーター、LPGは0〜100%の範囲を値のチェックに追加。
  */
-const APP_VERSION = '0.3.0';
+const APP_VERSION = '0.4.0';
 const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 
 // ---------- メーター定義 ----------
+// decimals: 小数の桁数（0=整数）。range: 値の範囲。fmt: 読み取りに使う表示形式（meterocr.js）。frame: 枠の合わせ方の案内
+const LED = { type: 'led7', lit: 'rsat', cw: 0.65, cweight: 3, shear: 0.15 };
+const DIAL01 = { dx: 1.38, dy: -0.285, r: 0.2 };   // ×0.1 の赤い針（数字窓の右上。位置は窓の幅を1とした割合）
 const METERS = [
-  { id: 'cubicle',    name: 'キュービクル電力', cumulative: true },
-  { id: 'water_main', name: '水道元', cumulative: true },
-  { id: 'lpg',        name: 'LPG受入前', cumulative: false },
-  { id: 'a_hi',       name: 'A号流量計-1', sub: '上2桁', digits: 2, group: 'a' },
-  { id: 'a_lo',       name: 'A号流量計-2', sub: '下4桁', digits: 4, group: 'a' },
-  { id: 'b_hi',       name: 'B号流量計-1', sub: '上2桁', digits: 2, group: 'b' },
-  { id: 'b_lo',       name: 'B号流量計-2', sub: '下4桁', digits: 4, group: 'b' },
-  { id: 'softener',   name: 'ボイラー軟水メーター', cumulative: true },
-  { id: 'well',       name: 'ユニットクーラー用井戸水', cumulative: true },
-  { id: 'tank_in',    name: '上水タンク入口', cumulative: true },
+  { id: 'cubicle',    name: 'キュービクル電力', cumulative: true, decimals: 0,
+    fmt: { type: 'lcd7', cells: 7, keepFirst: 4, cw: 0.65, cweight: 3, shear: 0.1 },
+    frame: '「電力量」の数字7桁（0694.210 の全体）に枠を合わせてください。整数部分（4桁）を読みます。' },
+  { id: 'water_main', name: '水道元', cumulative: true, decimals: 1,
+    fmt: { type: 'drum', cells: 6, decimals: 1, ink: 'light', vcrop: [0.1, 0.9] },
+    frame: '黒い5桁と赤い1桁（小数1位）の数字窓に枠を合わせてください。' },
+  { id: 'lpg',        name: 'LPG受入前', cumulative: false, decimals: 0, range: [0, 100], unit: '%',
+    fmt: { type: 'needle', counterweight: true, ray: [0.4, 0.6], limit: [0, 100],
+      scale: { points: [[-118, 15], [-95.6, 20], [-59.4, 30], [0, 50], [62.6, 70], [99.7, 80], [123, 85]] } },
+    frame: '丸い文字盤（目盛りの外周）に枠を合わせてください。' },
+  { id: 'a_hi',       name: 'A号流量計-1', sub: '上2桁', digits: 2, group: 'a', fmt: { ...LED, cells: 2 },
+    frame: '光っている2桁の数字に枠を合わせてください。' },
+  { id: 'a_lo',       name: 'A号流量計-2', sub: '下4桁', digits: 4, group: 'a', fmt: { ...LED, cells: 4 },
+    frame: '光っている4桁の数字に枠を合わせてください（右下の点は入れなくてかまいません）。' },
+  { id: 'b_hi',       name: 'B号流量計-1', sub: '上2桁', digits: 2, group: 'b', fmt: { ...LED, cells: 2 },
+    frame: '光っている2桁の数字に枠を合わせてください。' },
+  { id: 'b_lo',       name: 'B号流量計-2', sub: '下4桁', digits: 4, group: 'b', fmt: { ...LED, cells: 4 },
+    frame: '光っている4桁の数字に枠を合わせてください（右下の点は入れなくてかまいません）。' },
+  { id: 'softener',   name: 'ボイラー軟水メーター', cumulative: true, decimals: 1,
+    fmt: { type: 'lcd7', cells: 5, decimals: 1, cw: 0.8, cweight: 3, shear: 0.1, sub: { dx: 0.15, dy: 0.34, h: 0.57, ar: 0.4 } },
+    frame: 'm³ の大きい数字5桁に枠を合わせてください。小数1位は右隣の小さい L の数字の先頭から読みます。' },
+  { id: 'well',       name: 'ユニットクーラー用井戸水', cumulative: true, decimals: 1,
+    fmt: { type: 'drum', cells: 6, decimals: 1, ink: 'dark', dial: DIAL01 },
+    frame: '6桁の数字窓に枠を合わせてください。小数1位は右上の「×0.1」の赤い針から読みます（写真に入れてください）。' },
+  { id: 'tank_in',    name: '上水タンク入口', cumulative: true, decimals: 1,
+    fmt: { type: 'drum', cells: 6, decimals: 1, ink: 'dark', dial: DIAL01 },
+    frame: '6桁の数字窓に枠を合わせてください。小数1位は右上の「×0.1」の赤い針から読みます（写真に入れてください）。' },
 ];
 // 上2桁と下4桁を組み合わせて1つの値にするメーター
 const GROUPS = {
@@ -132,6 +154,12 @@ function checkMeter(rec, id, value) {
     const len = value.replace('.', '').length;
     if (len !== m.digits) w.push(`${m.sub}なので${m.digits}桁のはずです（いまは${len}桁）`);
   }
+  if (m.decimals === 0 && value.includes('.')) w.push('このメーターは整数で記録します（小数点は入りません）');
+  if (m.decimals === 1 && /^\d+(\.\d+)?$/.test(value) && !/^\d+\.\d$/.test(value)) w.push('小数1位まで記録します（例：12345.6）');
+  if (m.range && /^\d+(\.\d+)?$/.test(value)) {
+    const n = parseFloat(value);
+    if (n < m.range[0] || n > m.range[1]) w.push(`${m.range[0]}〜${m.range[1]}${m.unit || ''}の範囲のはずです`);
+  }
   if (m.cumulative) {
     const prev = previousValue(rec, r => getVal(r, id));
     if (prev && parseFloat(value) < parseFloat(prev.value)) w.push(`前回値（${prev.value}）より小さくなっています`);
@@ -174,6 +202,7 @@ const state = {
   records: [],     // 保存済みの点検
   reader: null,    // 読み取り画面の状態
   inspectors: [],  // この端末で使った点検者の名前（新しい順）
+  frames: {},      // メーターごとに最後に使った枠（写真の幅・高さに対する割合）
 };
 
 function newDraft(inspector = '') {
@@ -294,7 +323,7 @@ function openReader(id) {
   const cur = state.draft.values[id];
   state.reader = { id, src: null, sel: null, ocr: cur ? cur.ocr : null, photo: cur ? cur.photo : null, photoChanged: false };
   $('#reader-name').textContent = m.name;
-  $('#reader-sub').textContent = m.digits ? `${m.sub}（${m.digits}桁）を読み取ります` : '';
+  $('#reader-sub').textContent = [m.digits ? `${m.sub}（${m.digits}桁）を読み取ります。` : '', m.frame || ''].join('');
   $('#value-input').value = getVal(state.draft, id);
   $('#ocr-preview').hidden = true;
   $('#crop-wrap').hidden = true;
@@ -359,6 +388,9 @@ function setSource(img, sel) {
 }
 
 function defaultSel(c) {
+  // 前回このメーターで使った枠があれば、同じ位置から始める（同じ場所から撮ることが多いため）
+  const f = state.reader && state.frames[state.reader.id];
+  if (f) return { x: c.width * f.x, y: c.height * f.y, w: c.width * f.w, h: c.height * f.h };
   return { x: c.width * 0.1, y: c.height * 0.35, w: c.width * 0.8, h: c.height * 0.3 };
 }
 
@@ -420,6 +452,37 @@ function drawCrop() {
   ctx.strokeStyle = '#3fd0ff';
   ctx.lineWidth = 3 * dpr;
   ctx.strokeRect(s.x * k, s.y * k, s.w * k, s.h * k);
+  drawGuides(ctx, k, dpr, s, meterById(r.id).fmt);
+}
+
+/** 枠の中に、桁の区切り（7セグ・ドラム）や文字盤の円（針）の目安を描く */
+function drawGuides(ctx, k, dpr, s, f) {
+  if (!f) return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(63,208,255,.85)';
+  ctx.lineWidth = 1.5 * dpr;
+  ctx.setLineDash([6 * dpr, 4 * dpr]);
+  const X = x => x * k, Y = y => y * k;
+  if (f.type === 'needle') {
+    ctx.beginPath(); ctx.ellipse(X(s.x + s.w / 2), Y(s.y + s.h / 2), s.w / 2 * k, s.h / 2 * k, 0, 0, Math.PI * 2); ctx.stroke();
+  } else {
+    const N = f.cells;
+    const pitch = f.type === 'drum' ? s.w / N : s.w / (N - 1 + (f.cw ?? 0.75));
+    const gapHalf = f.type === 'drum' ? 0 : pitch * (1 - (f.cw ?? 0.75)) / 2;
+    for (let i = 1; i < N; i++) {
+      const x = s.x + i * pitch - gapHalf;
+      ctx.beginPath(); ctx.moveTo(X(x), Y(s.y)); ctx.lineTo(X(x), Y(s.y + s.h)); ctx.stroke();
+    }
+    if (f.dial) {   // ×0.1 の針の位置の目安
+      const r = f.dial.r * s.w;
+      ctx.beginPath(); ctx.arc(X(s.x + f.dial.dx * s.w), Y(s.y + f.dial.dy * s.w), r * k, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (f.sub) {    // 小数1位の小さい数字の位置の目安
+      const h = s.h * f.sub.h;
+      ctx.strokeRect(X(s.x + s.w + s.h * f.sub.dx), Y(s.y + s.h * f.sub.dy), h * f.sub.ar * k, h * k);
+    }
+  }
+  ctx.restore();
 }
 
 function setupCropDrag() {
@@ -682,6 +745,7 @@ async function runOCR() {
   const token = ++ocrSeq;
   const m = meterById(r.id);
   const alive = () => token === ocrSeq && state.reader === r;
+  if (m.fmt && typeof MeterOCR !== 'undefined') { await runMeterOCR(r, m, alive); return; }
   setStatus('文字認識を準備しています…', true);
   ocrProgressHandler = msg => {
     if (!alive() || !msg.status || msg.status === 'recognizing text') return;
@@ -737,6 +801,43 @@ async function runOCR() {
   updateReaderWarnings();
 }
 
+/** 表示形式を使う読み取り（meterocr.js）。ドラム式は、使えるときだけ文字認識も1桁ずつ併用する */
+async function runMeterOCR(r, m, alive) {
+  let opt = {};
+  if (m.fmt.type === 'drum') {
+    setStatus('読み取り中…', true);
+    try {
+      const worker = await Promise.race([getWorker(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 15000))]);
+      opt = {
+        ocrChar: async c => {
+          await worker.setParameters({ tessedit_pageseg_mode: '10' });
+          try { const { data } = await worker.recognize(c); return { text: data.text, conf: data.confidence }; }
+          finally { await worker.setParameters({ tessedit_pageseg_mode: '7' }); }
+        },
+      };
+    } catch (e) { console.warn('文字認識なしで読み取ります', e); }
+  }
+  if (!alive()) return;
+  setStatus('読み取り中…', true);
+  await new Promise(res => setTimeout(res, 30));   // 表示を更新してから計算する
+  let res = null;
+  try { res = await MeterOCR.read(r.src, r.sel, m.fmt, opt); } catch (e) { console.warn(e); }
+  if (!alive()) return;
+  if (!res || !res.text) {
+    r.ocr = null;
+    $('#ocr-preview').hidden = true;
+    setStatus('読み取れませんでした。' + (m.frame || '枠を数字に合わせ直してください。') + ' 手で入力することもできます。');
+    return;
+  }
+  r.ocr = res.text;
+  $('#value-input').value = res.text;
+  const pv = res.debug && (res.debug.grid ? MeterOCR.drawGrid(res) : res.debug.line);
+  if (pv) { $('#ocr-preview').src = pv.toDataURL(); $('#ocr-preview').hidden = false; } else $('#ocr-preview').hidden = true;
+  const conf = Math.round(res.conf);
+  setStatus(`読み取り結果：${res.text}${m.unit || ''}（確からしさ ${conf}%${conf < 70 ? '・要確認' : ''}）写真と見比べて確認してください。`);
+  updateReaderWarnings();
+}
+
 function photoFrom(canvas) {
   const max = 1024;
   const s = Math.min(1, max / Math.max(canvas.width, canvas.height));
@@ -766,6 +867,11 @@ function confirmReader(goNext) {
       sel: r.src ? r.sel : null,
       at: new Date().toISOString(),
     };
+  }
+  if (v && r.src && r.sel) {   // 次回このメーターを撮るときの枠の初期位置として覚える
+    const c = r.src;
+    state.frames[r.id] = { x: r.sel.x / c.width, y: r.sel.y / c.height, w: r.sel.w / c.width, h: r.sel.h / c.height };
+    Store.set('frames', state.frames).catch(() => {});
   }
   markDirty();
   ocrSeq++;  // 進行中の読み取り結果は捨てる
@@ -991,6 +1097,7 @@ async function init() {
   try {
     state.records = (await Store.allRecords()) || [];
     state.inspectors = (await Store.get('inspectors')) || [];
+    state.frames = (await Store.get('frames')) || {};
     const saved = await Store.get('draft');
     if (saved && saved.draft) {
       state.draft = saved.draft;
