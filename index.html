@@ -17,15 +17,16 @@
 <body>
 <header class="appbar">
   <h1>現場メーターチェック</h1>
-  <span class="ver">試作 v0.1</span>
+  <span class="ver">試作 v0.3</span>
 </header>
 
 <main>
   <!-- 点検画面 -->
   <section id="view-home" class="view">
     <div class="card meta">
-      <label>点検日時<input type="datetime-local" id="in-datetime"></label>
-      <label>点検者<input type="text" id="in-inspector" placeholder="名前を入力" autocomplete="name"></label>
+      <label>点検日<input type="date" id="in-date"></label>
+      <label>点検者<input type="text" id="in-inspector" placeholder="名前を入力（候補から選べます）" autocomplete="off" list="inspector-list"></label>
+      <datalist id="inspector-list"></datalist>
       <div id="save-state" class="save-state"></div>
     </div>
     <div id="progress-line" class="progress-line"></div>

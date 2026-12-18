@@ -1,35 +1,38 @@
 ﻿'use strict';
-/* 現場メーターチェック 試作 v0.1
+/* 現場メーターチェック 試作 v0.3
  * 画像からメーターの数字を読み取り（Tesseract.js / 端末内処理）、CSVで出力する。
+ * v0.3: メーター名を現場写真の名前に合わせた（8メーター・10ボタン）。点検は日付単位。複数の点検者に対応。
  */
-const APP_VERSION = '0.1.1';
+const APP_VERSION = '0.3.0';
 const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 
 // ---------- メーター定義 ----------
 const METERS = [
-  { id: 'power', name: '電力', cumulative: true },
-  { id: 'water', name: '水道', cumulative: true },
-  { id: 'lpg',   name: 'LPG残量', cumulative: false },
-  { id: 'b1_hi', name: 'ボイラー1水道使用量-1', sub: '上2桁', digits: 2, group: 'b1' },
-  { id: 'b1_lo', name: 'ボイラー1水道使用量-2', sub: '下4桁', digits: 4, group: 'b1' },
-  { id: 'b2_hi', name: 'ボイラー2水道使用量-1', sub: '上2桁', digits: 2, group: 'b2' },
-  { id: 'b2_lo', name: 'ボイラー2水道使用量-2', sub: '下4桁', digits: 4, group: 'b2' },
+  { id: 'cubicle',    name: 'キュービクル電力', cumulative: true },
+  { id: 'water_main', name: '水道元', cumulative: true },
+  { id: 'lpg',        name: 'LPG受入前', cumulative: false },
+  { id: 'a_hi',       name: 'A号流量計-1', sub: '上2桁', digits: 2, group: 'a' },
+  { id: 'a_lo',       name: 'A号流量計-2', sub: '下4桁', digits: 4, group: 'a' },
+  { id: 'b_hi',       name: 'B号流量計-1', sub: '上2桁', digits: 2, group: 'b' },
+  { id: 'b_lo',       name: 'B号流量計-2', sub: '下4桁', digits: 4, group: 'b' },
+  { id: 'softener',   name: 'ボイラー軟水メーター', cumulative: true },
+  { id: 'well',       name: 'ユニットクーラー用井戸水', cumulative: true },
+  { id: 'tank_in',    name: '上水タンク入口', cumulative: true },
 ];
+// 上2桁と下4桁を組み合わせて1つの値にするメーター
 const GROUPS = {
-  b1: { name: 'ボイラー1水道使用量', hi: 'b1_hi', lo: 'b1_lo' },
-  b2: { name: 'ボイラー2水道使用量', hi: 'b2_hi', lo: 'b2_lo' },
+  a: { name: 'A号流量計', hi: 'a_hi', lo: 'a_lo' },
+  b: { name: 'B号流量計', hi: 'b_hi', lo: 'b_lo' },
 };
 const meterById = id => METERS.find(m => m.id === id);
 
-// CSVの列（1回の点検 = 1行）
+// CSVの列（1回の点検 = 1行）。メーターの並びどおりで、上2桁・下4桁は組み合わせた値を1列で出す
 const CSV_COLS = [
-  ['点検日時', r => (r.datetime || '').replace('T', ' ')],
+  ['点検日', r => recDate(r)],
   ['点検者', r => r.inspector],
-  ['電力', r => getVal(r, 'power')],
-  ['水道', r => getVal(r, 'water')],
-  ['LPG残量', r => getVal(r, 'lpg')],
-  ['ボイラー1水道使用量', r => combined(r, 'b1')],
-  ['ボイラー2水道使用量', r => combined(r, 'b2')],
+  ...METERS.filter(m => !m.group || m.id === GROUPS[m.group].lo).map(m => m.group
+    ? [GROUPS[m.group].name, r => combined(r, m.group)]
+    : [m.name, r => getVal(r, m.id)]),
   ['備考', r => r.note],
 ];
 
@@ -84,6 +87,10 @@ function localDT(d = new Date()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 const localDate = (d = new Date()) => localDT(d).slice(0, 10);
+/** 点検日（YYYY-MM-DD）。v0.2以前の「点検日時」で保存した記録にも対応する */
+const recDate = r => ((r && (r.date || r.datetime)) || '').slice(0, 10);
+/** 並べ替え用：点検日、同じ日なら最初に保存した順 */
+const recKey = r => `${recDate(r)}|${r.createdAt || '9999'}`;
 const toHalfWidth = s => s.replace(/[０-９．]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
 function toast(msg, ms = 2200) {
   const t = $('#toast');
@@ -106,11 +113,11 @@ function combined(rec, g) {
 /** 直前に保存された点検から、getterで取れる最初の値を返す */
 function previousValue(rec, getter) {
   const list = state.records
-    .filter(r => r.id !== rec.id && (r.datetime || '') <= (rec.datetime || '9999'))
-    .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+    .filter(r => r.id !== rec.id && recKey(r) <= recKey(rec))
+    .sort((a, b) => recKey(b).localeCompare(recKey(a)));
   for (const r of list) {
     const v = getter(r);
-    if (v) return { value: v, datetime: r.datetime };
+    if (v) return { value: v, date: recDate(r), inspector: r.inspector };
   }
   return null;
 }
@@ -166,10 +173,11 @@ const state = {
   dirty: false,    // 未保存の変更があるか
   records: [],     // 保存済みの点検
   reader: null,    // 読み取り画面の状態
+  inspectors: [],  // この端末で使った点検者の名前（新しい順）
 };
 
 function newDraft(inspector = '') {
-  return { id: uid(), datetime: localDT(), inspector, note: '', values: {}, createdAt: null, updatedAt: null };
+  return { id: uid(), date: localDate(), inspector, note: '', values: {}, createdAt: null, updatedAt: null };
 }
 const isSaved = rec => state.records.some(r => r.id === rec.id);
 
@@ -205,8 +213,9 @@ function renderSaveState() {
 
 function renderHome() {
   const d = state.draft;
-  $('#in-datetime').value = d.datetime;
+  $('#in-date').value = recDate(d);
   $('#in-inspector').value = d.inspector;
+  renderInspectorList();
   $('#in-note').value = d.note;
   renderSaveState();
 
@@ -256,7 +265,10 @@ function prepareSave() {
   const d = state.draft;
   const missing = METERS.filter(m => !getVal(d, m.id));
   if (!d.inspector.trim() && !confirm('点検者が入っていません。このまま保存しますか？')) return null;
+  const sameDay = state.records.filter(r => r.id !== d.id && recDate(r) === recDate(d));
+  if (sameDay.length && !confirm(`${recDate(d)} の点検はすでに${sameDay.length}件保存されています（${[...new Set(sameDay.map(r => r.inspector || '点検者なし'))].join('、')}）。\n\n別の点検として保存しますか？`)) return null;
   if (missing.length && !confirm(`未入力が${missing.length}件あります。\n\n${missing.map(m => '・' + m.name).join('\n')}\n\nこのまま保存しますか？`)) return null;
+  rememberInspector(d.inspector).then(renderInspectorList);
   const now = new Date().toISOString();
   const rec = { ...d, createdAt: d.createdAt || now, updatedAt: now };
   state.draft = rec;
@@ -305,7 +317,7 @@ function showPrev() {
   let prev = null;
   if (m.cumulative) prev = previousValue(state.draft, rec => getVal(rec, m.id));
   if (m.group) prev = previousValue(state.draft, rec => getVal(rec, m.id));
-  $('#prev-value').textContent = prev ? `前回値：${prev.value}（${prev.datetime.replace('T', ' ')}）` : '';
+  $('#prev-value').textContent = prev ? `前回値：${prev.value}（${prev.date}${prev.inspector ? '・' + prev.inspector : ''}）` : '';
 }
 
 function updateReaderWarnings() {
@@ -774,12 +786,16 @@ function csvEscape(v) {
 }
 function buildCSV(records) {
   const rows = [...records]
-    .sort((a, b) => (a.datetime || '').localeCompare(b.datetime || ''))
+    .sort((a, b) => recKey(a).localeCompare(recKey(b)))
     .map(r => CSV_COLS.map(([, f]) => f(r)));
   const lines = [CSV_COLS.map(([h]) => h), ...rows].map(row => row.map(csvEscape).join(','));
   return '﻿' + lines.join('\r\n') + '\r\n';  // BOM付きUTF-8・CRLF（Windows版Excelで文字化けしない）
 }
-const compactDT = dt => (dt || '').replace(/[-:]/g, '').replace('T', '_');
+/** 1回分のCSVのファイル名：meter_点検日_点検者.csv（複数の人が出しても区別できるように） */
+function csvName(rec) {
+  const who = (rec.inspector || '').trim().replace(/[\\/:*?"<>|\s]+/g, '');
+  return `meter_${recDate(rec).replace(/-/g, '')}${who ? '_' + who : ''}.csv`;
+}
 
 /** 共有シート（ファイルに保存・メール・AirDrop等）で出す。使えなければダウンロード */
 async function shareCSV(records, filename) {
@@ -802,14 +818,26 @@ async function shareCSV(records, filename) {
   toast(`${filename} を出力しました`);
 }
 
+/** 点検者の候補（この端末で使った名前）を入力欄の候補に出す */
+function renderInspectorList() {
+  const names = [...new Set([...state.inspectors, ...state.records.map(r => (r.inspector || '').trim())].filter(Boolean))];
+  $('#inspector-list').innerHTML = names.map(n => `<option value="${esc(n)}"></option>`).join('');
+}
+async function rememberInspector(name) {
+  name = (name || '').trim();
+  if (!name) return;
+  state.inspectors = [name, ...state.inspectors.filter(n => n !== name)].slice(0, 20);
+  await Store.set('inspectors', state.inspectors).catch(() => {});
+}
+
 // ---------- 履歴画面 ----------
 function renderHistory() {
-  const list = [...state.records].sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+  const list = [...state.records].sort((a, b) => recKey(b).localeCompare(recKey(a)));
   $('#history-list').innerHTML = list.length ? list.map(r => {
     const done = METERS.filter(m => getVal(r, m.id)).length;
     const warns = recordWarnings(r).length;
     return `<li class="history-item">
-      <div class="h-title">${esc((r.datetime || '').replace('T', ' '))}　${esc(r.inspector || '（点検者なし）')}</div>
+      <div class="h-title">${esc(recDate(r))}　${esc(r.inspector || '（点検者なし）')}</div>
       <div class="h-meta">入力 ${done}/${METERS.length}${warns ? `　⚠ 確認 ${warns}件` : ''}${r.id === state.draft.id ? '　（点検画面で表示中）' : ''}</div>
       <div class="row">
         <button class="btn small" data-act="open" data-id="${r.id}">開く・直す</button>
@@ -845,11 +873,18 @@ async function renderInfo() {
 function bindEvents() {
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.tab)));
 
-  $('#in-datetime').addEventListener('change', e => { state.draft.datetime = e.target.value; markDirty(); renderHome(); });
+  $('#in-date').addEventListener('change', e => {
+    state.draft.date = e.target.value;
+    delete state.draft.datetime;
+    markDirty(); renderHome();
+  });
   $('#in-inspector').addEventListener('input', e => {
     state.draft.inspector = e.target.value;
-    Store.set('lastInspector', e.target.value).catch(() => {});
     markDirty();
+  });
+  $('#in-inspector').addEventListener('change', e => {
+    Store.set('lastInspector', e.target.value.trim()).catch(() => {});
+    rememberInspector(e.target.value).then(renderInspectorList);
   });
   $('#in-note').addEventListener('input', e => { state.draft.note = e.target.value; markDirty(); });
 
@@ -870,7 +905,7 @@ function bindEvents() {
       if (!rec) return;
       commitSave(rec);  // 共有シートを先に開くため待たない
     }
-    shareCSV([rec], `meter_${compactDT(rec.datetime)}.csv`);
+    shareCSV([rec], csvName(rec));
   });
   $('#btn-new').addEventListener('click', () => {
     if (state.dirty && !confirm('保存していない変更があります。破棄して新しい点検を始めますか？')) return;
@@ -916,9 +951,9 @@ function bindEvents() {
       }
       showView('home');
     } else if (b.dataset.act === 'csv') {
-      shareCSV([rec], `meter_${compactDT(rec.datetime)}.csv`);
+      shareCSV([rec], csvName(rec));
     } else if (b.dataset.act === 'delete') {
-      if (!confirm(`${(rec.datetime || '').replace('T', ' ')} の点検を削除します。元に戻せません。よろしいですか？`)) return;
+      if (!confirm(`${recDate(rec)}（${rec.inspector || '点検者なし'}）の点検を削除します。元に戻せません。よろしいですか？`)) return;
       await Store.deleteRecord(rec.id);
       state.records = state.records.filter(r => r.id !== rec.id);
       if (state.draft.id === rec.id) { state.draft.createdAt = null; state.dirty = true; persistDraft(); }
@@ -929,7 +964,7 @@ function bindEvents() {
   $('#btn-export-period').addEventListener('click', () => {
     const from = $('#in-from').value, to = $('#in-to').value;
     const list = state.records.filter(r => {
-      const d = (r.datetime || '').slice(0, 10);
+      const d = recDate(r);
       return (!from || d >= from) && (!to || d <= to);
     });
     if (!list.length) { alert('この期間の点検はありません。'); return; }
@@ -955,10 +990,12 @@ async function init() {
   bindEvents();
   try {
     state.records = (await Store.allRecords()) || [];
+    state.inspectors = (await Store.get('inspectors')) || [];
     const saved = await Store.get('draft');
     if (saved && saved.draft) {
       state.draft = saved.draft;
       state.dirty = !!saved.dirty;
+      if (!state.draft.date) state.draft.date = recDate(state.draft) || localDate();
     } else {
       state.draft = newDraft((await Store.get('lastInspector')) || '');
     }
